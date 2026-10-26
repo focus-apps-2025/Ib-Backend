@@ -1849,7 +1849,18 @@ async def dashboard_analytics(
                 "age_group": {
                     "$let": {
                         "vars": {
-                            "m_val": {"$trim": {"input": {"$ifNull": ["$user_age_group", {"$ifNull": ["$full_data.M", ""]}]}}}
+                            "m_val": {
+                                "$trim": {
+                                    "input": {
+                                        "$convert": {
+                                            "input": {"$ifNull": ["$user_age_group", "$full_data.M"]},
+                                            "to": "string",
+                                            "onError": "",
+                                            "onNull": ""
+                                        }
+                                    }
+                                }
+                            }
                         },
                         "in": {
                             "$cond": [
@@ -1935,11 +1946,33 @@ async def dashboard_analytics(
         {
             "$project": {
                 "brand": {"$ifNull": ["$brand_model", "Unknown"]},
-                "city": {"$trim": {"input": {"$ifNull": ["$survey_location", ""]}}},
+                "city": {
+                    "$trim": {
+                        "input": {
+                            "$convert": {
+                                "input": "$survey_location",
+                                "to": "string",
+                                "onError": "",
+                                "onNull": ""
+                            }
+                        }
+                    }
+                },
                 "age_group": {
                     "$let": {
                         "vars": {
-                            "m_val": {"$trim": {"input": {"$ifNull": ["$user_age_group", {"$ifNull": ["$full_data.M", ""]}]}}}
+                            "m_val": {
+                                "$trim": {
+                                    "input": {
+                                        "$convert": {
+                                            "input": {"$ifNull": ["$user_age_group", "$full_data.M"]},
+                                            "to": "string",
+                                            "onError": "",
+                                            "onNull": ""
+                                        }
+                                    }
+                                }
+                            }
                         },
                         "in": {
                             "$cond": [
@@ -2058,7 +2091,20 @@ async def dashboard_analytics(
                 "mode": {
                     "$let": {
                         "vars": {
-                            "m_raw": {"$trim": {"input": {"$toLower": {"$ifNull": ["$mode_of_purchase", ""]}}}}
+                            "m_raw": {
+                                "$trim": {
+                                    "input": {
+                                        "$toLower": {
+                                            "$convert": {
+                                                "input": "$mode_of_purchase",
+                                                "to": "string",
+                                                "onError": "",
+                                                "onNull": ""
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         },
                         "in": {
                             "$cond": [
@@ -2143,7 +2189,20 @@ async def dashboard_analytics(
                 "owner": {
                     "$let": {
                         "vars": {
-                            "o_raw": {"$trim": {"input": {"$toLower": {"$ifNull": ["$ownership", ""]}}}}
+                            "o_raw": {
+                                "$trim": {
+                                    "input": {
+                                        "$toLower": {
+                                            "$convert": {
+                                                "input": "$ownership",
+                                                "to": "string",
+                                                "onError": "",
+                                                "onNull": ""
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         },
                         "in": {
                             "$cond": [
@@ -2225,7 +2284,18 @@ async def dashboard_analytics(
         {
             "$project": {
                 "brand": {"$ifNull": ["$brand_model", "Unknown"]},
-                "raw_prof": {"$trim": {"input": {"$ifNull": ["$full_data.N", ""]}}}
+                "raw_prof": {
+                    "$trim": {
+                        "input": {
+                            "$convert": {
+                                "input": "$full_data.N",
+                                "to": "string",
+                                "onError": "",
+                                "onNull": ""
+                            }
+                        }
+                    }
+                }
             }
         },
         {"$match": {"brand": {"$in": BRANDS}, "raw_prof": {"$ne": ""}}},
@@ -2243,6 +2313,8 @@ async def dashboard_analytics(
         if not val:
             return "Others"
         v = str(val).strip()
+        if v.isdigit():
+            return "Others"
         vl = v.lower()
         if "taxi" in vl or "taxu" in vl or "drivet" in vl or "ryder" in vl:
             return "Taxi driver"
@@ -2334,45 +2406,66 @@ async def dashboard_analytics(
                 "city": {
                     "$trim": {
                         "input": {
-                            "$ifNull": [
-                                "$survey_location",
-                                {
+                            "$convert": {
+                                "input": {
                                     "$ifNull": [
-                                        "$full_data.D",
-                                        {"$ifNull": ["$full_data.d", {"$ifNull": ["$full_data.Q1-LOCATION", ""]}]}
+                                        "$survey_location",
+                                        {
+                                            "$ifNull": [
+                                                "$full_data.D",
+                                                {"$ifNull": ["$full_data.d", {"$ifNull": ["$full_data.Q1-LOCATION", ""]}]}
+                                            ]
+                                        }
                                     ]
-                                }
-                            ]
+                                },
+                                "to": "string",
+                                "onError": "",
+                                "onNull": ""
+                            }
                         }
                     }
                 },
                 "brand_raw": {
                     "$trim": {
                         "input": {
-                            "$ifNull": [
-                                "$brand_model",
-                                {
+                            "$convert": {
+                                "input": {
                                     "$ifNull": [
-                                        "$full_data.E",
-                                        {"$ifNull": ["$full_data.e", {"$ifNull": ["$full_data.Q1-2 MODEL", ""]}]}
+                                        "$brand_model",
+                                        {
+                                            "$ifNull": [
+                                                "$full_data.E",
+                                                {"$ifNull": ["$full_data.e", {"$ifNull": ["$full_data.Q1-2 MODEL", ""]}]}
+                                            ]
+                                        }
                                     ]
-                                }
-                            ]
+                                },
+                                "to": "string",
+                                "onError": "",
+                                "onNull": ""
+                            }
                         }
                     }
                 },
                 "tenure_raw": {
                     "$trim": {
                         "input": {
-                            "$ifNull": [
-                                "$duration_of_usage",
-                                {
+                            "$convert": {
+                                "input": {
                                     "$ifNull": [
-                                        "$full_data.T",
-                                        {"$ifNull": ["$full_data.t", {"$ifNull": ["$full_data.Q1-3 TENURE", ""]}]}
+                                        "$duration_of_usage",
+                                        {
+                                            "$ifNull": [
+                                                "$full_data.T",
+                                                {"$ifNull": ["$full_data.t", {"$ifNull": ["$full_data.Q1-3 TENURE", ""]}]}
+                                            ]
+                                        }
                                     ]
-                                }
-                            ]
+                                },
+                                "to": "string",
+                                "onError": "",
+                                "onNull": ""
+                            }
                         }
                     }
                 }
@@ -2483,10 +2576,17 @@ async def dashboard_analytics(
                 "raw_usage": {
                     "$trim": {
                         "input": {
-                            "$ifNull": [
-                                "$full_data.R",
-                                {"$ifNull": ["$full_data.r", {"$ifNull": ["$purpose_of_usage", ""]}]}
-                            ]
+                            "$convert": {
+                                "input": {
+                                    "$ifNull": [
+                                        "$full_data.R",
+                                        {"$ifNull": ["$full_data.r", {"$ifNull": ["$purpose_of_usage", ""]}]}
+                                    ]
+                                },
+                                "to": "string",
+                                "onError": "",
+                                "onNull": ""
+                            }
                         }
                     }
                 }
@@ -2667,10 +2767,45 @@ async def get_nps_data(
         {
             "$project": {
                 "brand": {"$ifNull": ["$brand_model", "Unknown"]},
-                "city": {"$trim": {"input": {"$ifNull": ["$survey_location", ""]}}},
-                "recommend_vehicle": {"$trim": {"input": {"$toLower": {"$ifNull": ["$recommend_vehicle", ""]}}}},
+                "city": {
+                    "$trim": {
+                        "input": {
+                            "$convert": {
+                                "input": "$survey_location",
+                                "to": "string",
+                                "onError": "",
+                                "onNull": ""
+                            }
+                        }
+                    }
+                },
+                "recommend_vehicle": {
+                    "$trim": {
+                        "input": {
+                            "$toLower": {
+                                "$convert": {
+                                    "input": "$recommend_vehicle",
+                                    "to": "string",
+                                    "onError": "",
+                                    "onNull": ""
+                                }
+                            }
+                        }
+                    }
+                },
                 "recommend_category": "$recommend_category",
-                "duration_of_usage": {"$trim": {"input": {"$ifNull": ["$duration_of_usage", ""]}}}
+                "duration_of_usage": {
+                    "$trim": {
+                        "input": {
+                            "$convert": {
+                                "input": "$duration_of_usage",
+                                "to": "string",
+                                "onError": "",
+                                "onNull": ""
+                            }
+                        }
+                    }
+                }
             }
         },
         {"$match": {"brand": {"$in": BRANDS}}}
@@ -3072,7 +3207,30 @@ async def get_ib_summary_table(
                 "service_cat": {
                     "$let": {
                         "vars": {
-                            "s_rec": {"$toLower": {"$trim": {"input": {"$ifNull": ["$service_recommend", {"$ifNull": ["$full_data.BR", {"$ifNull": ["$full_data.A1. Will you recommend / tell / advise your friends or family members for servicing their vehicle at Authorized Service workshop / Authorized Dealer?", ""]}]}]}}}},
+                            "s_rec": {
+                                "$toLower": {
+                                    "$trim": {
+                                        "input": {
+                                            "$convert": {
+                                                "input": {
+                                                    "$ifNull": [
+                                                        "$service_recommend",
+                                                        {
+                                                            "$ifNull": [
+                                                                "$full_data.BR",
+                                                                {"$ifNull": ["$full_data.A1. Will you recommend / tell / advise your friends or family members for servicing their vehicle at Authorized Service workshop / Authorized Dealer?", ""]}
+                                                            ]
+                                                        }
+                                                    ]
+                                                },
+                                                "to": "string",
+                                                "onError": "",
+                                                "onNull": ""
+                                            }
+                                        }
+                                    }
+                                }
+                            },
                             "s_num": {"$ifNull": ["$service_nps_score", "$full_data.BS"]}
                         },
                         "in": {
