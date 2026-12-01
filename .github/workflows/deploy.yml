@@ -65,10 +65,11 @@ jobs:
         run: |
           aws sts get-caller-identity
 
+    
       # --------------------------------------------------
-      # STEP 4: Test SSM Connection to IB Backend EC2
+      # STEP 4: Deploy IB Backend through AWS SSM
       # --------------------------------------------------
-      - name: Test SSM Connection to IB Backend EC2
+      - name: Deploy IB Backend through AWS SSM
         shell: bash
         run: |
           set -euo pipefail
@@ -78,36 +79,33 @@ jobs:
           cat > /tmp/ssm-commands.json <<'JSON'
           {
             "commands": [
-              "whoami",
-              "hostname",
-              "test -d /var/www/ib-backend && echo 'IB Backend directory exists'",
-              "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && git status --short --branch'",
+              "set -e",
+              "echo '=== DEPLOYMENT STARTED ==='",
+              "sudo -iu deploy bash -lc 'set -e; cd /var/www/ib-backend'",
+              "sudo -iu deploy bash -lc 'set -e; cd /var/www/ib-backend; git fetch origin main; git reset --hard origin/main'",
+              "sudo -iu deploy bash -lc 'set -e; cd /var/www/ib-backend; if [ -x .venv/bin/python ]; then PYTHON=.venv/bin/python; elif [ -x venv/bin/python ]; then PYTHON=venv/bin/python; else echo \"ERROR: Python virtual environment not found\"; exit 1; fi; $PYTHON -m pip install -r requirements.txt'",
+              "sudo -iu deploy bash -lc 'set -e; pm2 restart ib-backend'",
+              "sudo -iu deploy bash -lc 'set -e; sleep 10; echo \"=== HEALTH CHECK ===\"; curl -f -sS --max-time 10 http://127.0.0.1:8000/ || { echo \"ERROR: Health check failed\"; exit 1; }'",
+              "sudo -iu deploy bash -lc 'echo \"=== DEPLOYED COMMIT ===\"; cd /var/www/ib-backend && git log -1 --oneline'",
               "sudo -iu deploy bash -lc 'pm2 list'",
-              "sudo -iu deploy bash -lc 'pm2 describe ib-backend'",
-              "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo DEPLOYMENT_FILES && ls -la'",
-              "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo CONFIG_FILES && ls requirements.txt pyproject.toml ecosystem.config.js ecosystem.config.cjs 2>/dev/null || true'",
-              "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo HEALTH_ROUTES && grep -RInE \"health|healthz|ready|readiness\" app --include=\"*.py\" | head -30 || true'",
-              "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo CURRENT_COMMIT && git log -1 --oneline'",
-              "sudo -iu deploy bash -lc 'echo LOCAL_HTTP_CHECK && curl -sS -o /dev/null -w \"HTTP %{http_code}\\n\" --max-time 5 http://127.0.0.1:8000/'"
+              "echo '=== DEPLOYMENT FINISHED ==='"
             ]
           }
           JSON
 
-          # Send SSM command
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
-            --comment "IB Backend SSM connectivity test" \
+            --comment "IB Backend production deployment" \
             --parameters file:///tmp/ssm-commands.json \
             --query "Command.CommandId" \
             --output text)
 
           echo "SSM Command ID: $COMMAND_ID"
 
-          # Monitor SSM execution status
           STATUS="Pending"
 
-          for attempt in {1..30}; do
+          for attempt in {1..60}; do
             STATUS=$(aws ssm get-command-invocation \
               --command-id "$COMMAND_ID" \
               --instance-id "$INSTANCE_ID" \
@@ -117,10 +115,7 @@ jobs:
             echo "SSM Status: $STATUS"
 
             case "$STATUS" in
-              Success)
-                break
-                ;;
-              Failed|TimedOut|Cancelled|Cancelling)
+              Success|Failed|TimedOut|Cancelled|Cancelling)
                 break
                 ;;
             esac
@@ -128,15 +123,15 @@ jobs:
             sleep 5
           done
 
-          # Display SSM execution output
           aws ssm get-command-invocation \
             --command-id "$COMMAND_ID" \
             --instance-id "$INSTANCE_ID" \
             --query '{Status:Status,Output:StandardOutputContent,Error:StandardErrorContent}' \
             --output json
 
-          # Fail workflow if SSM execution was unsuccessful
           if [ "$STATUS" != "Success" ]; then
-            echo "SSM command execution failed or timed out"
+            echo "IB Backend deployment failed"
             exit 1
           fi
+
+          echo "IB Backend deployment completed successfully"
