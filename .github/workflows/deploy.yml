@@ -66,6 +66,7 @@ jobs:
           aws sts get-caller-identity
 
     
+     
       # --------------------------------------------------
       # STEP 4: Deploy IB Backend through AWS SSM
       # --------------------------------------------------
@@ -76,36 +77,163 @@ jobs:
 
           INSTANCE_ID="i-08c112eb71c9320ef"
 
-          cat > /tmp/ssm-commands.json <<'JSON'
-          {
-            "commands": [
-              "set -e",
-              "echo '=== DEPLOYMENT STARTED ==='",
-              "sudo -iu deploy bash -lc 'set -e; cd /var/www/ib-backend'",
-              "sudo -iu deploy bash -lc 'set -e; cd /var/www/ib-backend; git fetch origin main; git reset --hard origin/main'",
-              "sudo -iu deploy bash -lc 'set -e; cd /var/www/ib-backend; if [ -x .venv/bin/python ]; then PYTHON=.venv/bin/python; elif [ -x venv/bin/python ]; then PYTHON=venv/bin/python; else echo \"ERROR: Python virtual environment not found\"; exit 1; fi; $PYTHON -m pip install -r requirements.txt'",
-              "sudo -iu deploy bash -lc 'set -e; pm2 restart ib-backend'",
-              "sudo -iu deploy bash -lc 'set -e; sleep 10; echo \"=== HEALTH CHECK ===\"; curl -f -sS --max-time 10 http://127.0.0.1:8000/ || { echo \"ERROR: Health check failed\"; exit 1; }'",
-              "sudo -iu deploy bash -lc 'echo \"=== DEPLOYED COMMIT ===\"; cd /var/www/ib-backend && git log -1 --oneline'",
-              "sudo -iu deploy bash -lc 'pm2 list'",
-              "echo '=== DEPLOYMENT FINISHED ==='"
-            ]
-          }
-          JSON
+          # Create deployment script
+          cat > /tmp/ib-backend-deploy.sh <<'DEPLOY_SCRIPT'
+          #!/usr/bin/env bash
+          set -Eeuo pipefail
+
+          APP_DIR="/var/www/ib-backend"
+          APP_NAME="ib-backend"
+          HEALTH_URL="http://127.0.0.1:8000/"
+
+          echo "======================================"
+          echo " IB BACKEND PRODUCTION DEPLOYMENT"
+          echo "======================================"
+
+          # STEP 1: Validate application directory
+          echo "=== STEP 1: APPLICATION CHECK ==="
+
+          cd "$APP_DIR"
+
+          if [ ! -d .git ]; then
+              echo "ERROR: Git repository not found"
+              exit 1
+          fi
+
+          if [ ! -f requirements.txt ]; then
+              echo "ERROR: requirements.txt not found"
+              exit 1
+          fi
+
+          # STEP 2: Update application code
+          echo "=== STEP 2: GIT UPDATE ==="
+
+          if [ -n "$(git status --porcelain)" ]; then
+              echo "ERROR: Local repository contains uncommitted changes."
+              echo "Refusing to overwrite local changes."
+              git status --short
+              exit 1
+          fi
+
+          git fetch origin main
+          git merge --ff-only origin/main
+
+          echo "Latest commit:"
+          git log -1 --oneline
+
+          # STEP 3: Detect Python virtual environment
+          echo "=== STEP 3: PYTHON ENVIRONMENT ==="
+
+          if [ -x "$APP_DIR/.venv/bin/python" ]; then
+              PYTHON="$APP_DIR/.venv/bin/python"
+          elif [ -x "$APP_DIR/venv/bin/python" ]; then
+              PYTHON="$APP_DIR/venv/bin/python"
+          else
+              echo "ERROR: Python virtual environment not found."
+              echo "Expected .venv/bin/python or venv/bin/python"
+              exit 1
+          fi
+
+          echo "Using Python: $PYTHON"
+          "$PYTHON" --version
+
+          # STEP 4: Install dependencies
+          echo "=== STEP 4: INSTALL DEPENDENCIES ==="
+
+          "$PYTHON" -m pip install -r requirements.txt
+
+          echo "Python dependencies installed successfully."
+
+          # STEP 5: Restart PM2
+          echo "=== STEP 5: PM2 RESTART ==="
+
+          if ! command -v pm2 >/dev/null 2>&1; then
+              echo "ERROR: PM2 not found for deploy user"
+              exit 1
+          fi
+
+          pm2 restart "$APP_NAME" --update-env
+
+          echo "PM2 restart command completed."
+
+          # STEP 6: Verify PM2 process
+          echo "=== STEP 6: PM2 PROCESS CHECK ==="
+
+          pm2 describe "$APP_NAME"
+
+          # STEP 7: Application health check
+          echo "=== STEP 7: APPLICATION HEALTH CHECK ==="
+
+          HEALTH_SUCCESS=false
+
+          for attempt in {1..12}; do
+              echo "Health check attempt: $attempt/12"
+
+              if curl -fsS \
+                  --connect-timeout 3 \
+                  --max-time 10 \
+                  "$HEALTH_URL"; then
+
+                  echo
+                  echo "Health check successful."
+                  HEALTH_SUCCESS=true
+                  break
+              fi
+
+              echo "Application not ready. Waiting 5 seconds..."
+              sleep 5
+          done
+
+          if [ "$HEALTH_SUCCESS" != "true" ]; then
+              echo "ERROR: Application health check failed."
+              pm2 logs "$APP_NAME" --lines 50 --nostream || true
+              exit 1
+          fi
+
+          # STEP 8: Final deployment verification
+          echo "=== STEP 8: FINAL VERIFICATION ==="
+
+          echo "Deployed commit:"
+          git log -1 --oneline
+
+          echo "PM2 process list:"
+          pm2 list
+
+          echo "======================================"
+          echo " IB BACKEND DEPLOYMENT SUCCESSFUL"
+          echo "======================================"
+
+          DEPLOY_SCRIPT
+
+          # Encode script to avoid nested shell/JSON quoting problems
+          DEPLOY_SCRIPT_B64=$(base64 -w 0 /tmp/ib-backend-deploy.sh)
+
+          SSM_COMMAND="set -euo pipefail; printf '%s' '${DEPLOY_SCRIPT_B64}' | base64 -d | sudo -iu deploy bash -s"
+
+          # Create SSM parameters JSON safely
+          jq -n \
+            --arg command "$SSM_COMMAND" \
+            '{commands: [$command]}' \
+            > /tmp/ssm-commands.json
+
+          # STEP 9: Send deployment command to EC2
+          echo "=== SENDING SSM DEPLOYMENT ==="
 
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
-            --comment "IB Backend production deployment" \
+            --comment "IB Backend automated production deployment" \
             --parameters file:///tmp/ssm-commands.json \
             --query "Command.CommandId" \
             --output text)
 
           echo "SSM Command ID: $COMMAND_ID"
 
+          # STEP 10: Monitor deployment
           STATUS="Pending"
 
           for attempt in {1..60}; do
+
             STATUS=$(aws ssm get-command-invocation \
               --command-id "$COMMAND_ID" \
               --instance-id "$INSTANCE_ID" \
@@ -123,15 +251,19 @@ jobs:
             sleep 5
           done
 
+          # STEP 11: Display deployment output
+          echo "=== DEPLOYMENT EXECUTION RESULT ==="
+
           aws ssm get-command-invocation \
             --command-id "$COMMAND_ID" \
             --instance-id "$INSTANCE_ID" \
             --query '{Status:Status,Output:StandardOutputContent,Error:StandardErrorContent}' \
             --output json
 
+          # STEP 12: Report final result
           if [ "$STATUS" != "Success" ]; then
-            echo "IB Backend deployment failed"
-            exit 1
+              echo "ERROR: IB Backend deployment failed."
+              exit 1
           fi
 
-          echo "IB Backend deployment completed successfully"
+          echo "SUCCESS: IB Backend deployment completed."
