@@ -266,4 +266,4 @@ jobs:
               exit 1
           fi
 
-          echo "SUCCESS: IB Backend deployment completed."
+          echo "SUCCESS: IB Backend deployment completed..."
