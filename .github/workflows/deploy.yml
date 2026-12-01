@@ -1,4 +1,3 @@
-
 name: Deploy Ib-Backend
 
 on:
@@ -15,69 +14,30 @@ permissions:
   id-token: write
   contents: read
 
+env:
+  AWS_REGION: ap-south-1
+  INSTANCE_ID: i-08c112eb71c9320ef
+
 jobs:
   deploy:
-    name: Verify GitHub OIDC and AWS Access
+    name: Deploy IB Backend
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     steps:
-      # --------------------------------------------------
-      # STEP 1: Debug GitHub OIDC Claims
-      # --------------------------------------------------
-      - name: Debug GitHub OIDC Claims
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          TOKEN=$(curl -sS \
-            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" \
-            | jq -r '.value')
-
-          echo "$TOKEN" | cut -d '.' -f2 | tr '_-' '/+' | \
-            awk '{ print $0 substr("===", 1, (4 - length($0) % 4) % 4) }' | \
-            base64 -d | jq '{
-              iss,
-              aud,
-              sub,
-              repository,
-              repository_id,
-              repository_owner_id,
-              ref,
-              environment
-            }'
-
-      # --------------------------------------------------
-      # STEP 2: Configure AWS Credentials using OIDC
-      # --------------------------------------------------
       - name: Configure AWS Credentials using OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::234270344010:role/GitHubActions-IbBackend-Deploy
-          aws-region: ap-south-1
+          aws-region: ${{ env.AWS_REGION }}
           role-session-name: GitHubActions-IBBackend
 
-      # --------------------------------------------------
-      # STEP 3: Verify AWS Identity
-      # --------------------------------------------------
-      - name: Verify AWS Identity
-        shell: bash
-        run: |
-          aws sts get-caller-identity
-
-    
-     
-      # --------------------------------------------------
-      # STEP 4: Deploy IB Backend through AWS SSM
-      # --------------------------------------------------
       - name: Deploy IB Backend through AWS SSM
         shell: bash
         run: |
           set -euo pipefail
 
-          INSTANCE_ID="i-08c112eb71c9320ef"
-
-          # Create deployment script
+          # ---------- Script that runs on the EC2 instance ----------
           cat > /tmp/ib-backend-deploy.sh <<'DEPLOY_SCRIPT'
           #!/usr/bin/env bash
           set -Eeuo pipefail
@@ -86,90 +46,59 @@ jobs:
           APP_NAME="ib-backend"
           HEALTH_URL="http://127.0.0.1:8000/health"
 
-          echo "======================================"
-          echo " IB BACKEND PRODUCTION DEPLOYMENT"
-          echo "======================================"
+          echo "=== IB BACKEND PRODUCTION DEPLOYMENT ==="
 
-          # STEP 1: Validate application directory
-          echo "=== STEP 1: APPLICATION CHECK ==="
-
+          # 1. Validate application directory
           cd "$APP_DIR"
 
-          if [ ! -d .git ]; then
-              echo "ERROR: Git repository not found"
-              exit 1
-          fi
+          [ -d .git ] || { echo "ERROR: Git repository not found"; exit 1; }
+          [ -f requirements.txt ] || { echo "ERROR: requirements.txt not found"; exit 1; }
 
-          if [ ! -f requirements.txt ]; then
-              echo "ERROR: requirements.txt not found"
-              exit 1
-          fi
-
-          # STEP 2: Update application code
-          echo "=== STEP 2: GIT UPDATE ==="
+          # 2. Pull latest code
+          echo "=== GIT PULL ==="
 
           if [ -n "$(git status --porcelain)" ]; then
               echo "ERROR: Local repository contains uncommitted changes."
-              echo "Refusing to overwrite local changes."
               git status --short
               exit 1
           fi
 
-          git fetch origin main
-          git merge --ff-only origin/main
-
+          git pull -q --ff-only origin main
           echo "Latest commit:"
           git log -1 --oneline
 
-          # STEP 3: Detect Python virtual environment
-          echo "=== STEP 3: PYTHON ENVIRONMENT ==="
-
-          if [ -x "$APP_DIR/.venv/bin/python" ]; then
-              PYTHON="$APP_DIR/.venv/bin/python"
-          elif [ -x "$APP_DIR/venv/bin/python" ]; then
+          # 3. Detect Python virtual environment
+          if [ -x "$APP_DIR/venv/bin/python" ]; then
               PYTHON="$APP_DIR/venv/bin/python"
+          elif [ -x "$APP_DIR/.venv/bin/python" ]; then
+              PYTHON="$APP_DIR/.venv/bin/python"
           else
-              echo "ERROR: Python virtual environment not found."
-              echo "Expected .venv/bin/python or venv/bin/python"
+              echo "ERROR: Python virtual environment not found (venv or .venv)"
               exit 1
           fi
 
           echo "Using Python: $PYTHON"
           "$PYTHON" --version
 
-          # STEP 4: Install dependencies
-          echo "=== STEP 4: INSTALL DEPENDENCIES ==="
+          # 4. Install dependencies
+          echo "=== INSTALL DEPENDENCIES ==="
+          "$PYTHON" -m pip install --no-input -q -r requirements.txt
 
-          "$PYTHON" -m pip install -r requirements.txt
+          # 5. Restart PM2
+          echo "=== PM2 RESTART ==="
 
-          echo "Python dependencies installed successfully."
+          command -v pm2 >/dev/null 2>&1 || { echo "ERROR: PM2 not found for deploy user"; exit 1; }
 
-          # STEP 5: Restart PM2
-          echo "=== STEP 5: PM2 RESTART ==="
-
-          if ! command -v pm2 >/dev/null 2>&1; then
-              echo "ERROR: PM2 not found for deploy user"
-              exit 1
-          fi
-
+          pm2 flush "$APP_NAME" || true   # clear old logs so failures show only this run
           pm2 restart "$APP_NAME" --update-env
 
-          echo "PM2 restart command completed."
-
-          # STEP 6: Verify PM2 process
-          echo "=== STEP 6: PM2 PROCESS CHECK ==="
-
-          pm2 describe "$APP_NAME"
-
-          # STEP 7: Application health check
-          echo "=== STEP 7: APPLICATION HEALTH CHECK ==="
+          # 6. Health check (up to ~90s)
+          echo "=== HEALTH CHECK ==="
 
           HEALTH_SUCCESS=false
           MAX_ATTEMPTS=18
 
           for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
-              echo "Health check attempt: $attempt/$MAX_ATTEMPTS"
-
               HTTP_CODE=$(curl -sS \
                   --connect-timeout 3 \
                   --max-time 10 \
@@ -177,55 +106,36 @@ jobs:
                   -w "%{http_code}" \
                   "$HEALTH_URL" || true)
 
+              echo "Attempt $attempt/$MAX_ATTEMPTS: HTTP ${HTTP_CODE:-connection failed}"
+
               if [ "$HTTP_CODE" = "200" ]; then
-                  echo "Health check successful."
                   cat /tmp/ib-health-response.json
                   HEALTH_SUCCESS=true
                   break
               fi
-
-              echo "Application not ready. HTTP status: ${HTTP_CODE:-connection failed}"
 
               sleep 5
           done
 
           if [ "$HEALTH_SUCCESS" != "true" ]; then
               echo "ERROR: Application health check failed."
-
-              pm2 describe "$APP_NAME" || true
-              pm2 logs "$APP_NAME" --lines 100 --nostream || true
-
+              pm2 logs "$APP_NAME" --err --lines 50 --nostream || true
               exit 1
           fi
 
-          # STEP 8: Final deployment verification
-          echo "=== STEP 8: FINAL VERIFICATION ==="
-
+          # 7. Final verification
           echo "Deployed commit:"
           git log -1 --oneline
-
-          echo "PM2 process list:"
           pm2 list
 
-          echo "======================================"
-          echo " IB BACKEND DEPLOYMENT SUCCESSFUL"
-          echo "======================================"
-
+          echo "=== IB BACKEND DEPLOYMENT SUCCESSFUL ==="
           DEPLOY_SCRIPT
 
-          # Encode script to avoid nested shell/JSON quoting problems
+          # ---------- Send to EC2 via SSM ----------
           DEPLOY_SCRIPT_B64=$(base64 -w 0 /tmp/ib-backend-deploy.sh)
-
           SSM_COMMAND="set -eu; printf '%s' '${DEPLOY_SCRIPT_B64}' | base64 -d | sudo -iu deploy bash -s"
 
-          # Create SSM parameters JSON safely
-          jq -n \
-            --arg command "$SSM_COMMAND" \
-            '{commands: [$command]}' \
-            > /tmp/ssm-commands.json
-
-          # STEP 9: Send deployment command to EC2
-          echo "=== SENDING SSM DEPLOYMENT ==="
+          jq -n --arg command "$SSM_COMMAND" '{commands: [$command]}' > /tmp/ssm-commands.json
 
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$INSTANCE_ID" \
@@ -237,11 +147,10 @@ jobs:
 
           echo "SSM Command ID: $COMMAND_ID"
 
-          # STEP 10: Monitor deployment
+          # ---------- Wait for result ----------
           STATUS="Pending"
 
-          for attempt in {1..60}; do
-
+          for attempt in $(seq 1 60); do
             STATUS=$(aws ssm get-command-invocation \
               --command-id "$COMMAND_ID" \
               --instance-id "$INSTANCE_ID" \
@@ -251,27 +160,22 @@ jobs:
             echo "SSM Status: $STATUS"
 
             case "$STATUS" in
-              Success|Failed|TimedOut|Cancelled|Cancelling)
-                break
-                ;;
+              Success|Failed|TimedOut|Cancelled|Cancelling) break ;;
             esac
 
             sleep 5
           done
 
-          # STEP 11: Display deployment output
-          echo "=== DEPLOYMENT EXECUTION RESULT ==="
-
+          # ---------- Show output ----------
           aws ssm get-command-invocation \
             --command-id "$COMMAND_ID" \
             --instance-id "$INSTANCE_ID" \
             --query '{Status:Status,Output:StandardOutputContent,Error:StandardErrorContent}' \
             --output json
 
-          # STEP 12: Report final result
           if [ "$STATUS" != "Success" ]; then
               echo "ERROR: IB Backend deployment failed."
               exit 1
           fi
 
-          echo "SUCCESS: IB Backend deployment completed..."
+          echo "SUCCESS: IB Backend deployment completed."
