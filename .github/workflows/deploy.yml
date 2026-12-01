@@ -44,7 +44,7 @@ jobs:
 
           APP_DIR="/var/www/ib-backend"
           APP_NAME="ib-backend"
-          HEALTH_URL="http://127.0.0.1:8000/health"
+          HEALTH_URL="http://127.0.0.1:8000/api/health"
 
           echo "=== IB BACKEND PRODUCTION DEPLOYMENT ==="
 
