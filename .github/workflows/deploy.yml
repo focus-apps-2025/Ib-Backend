@@ -17,13 +17,15 @@ permissions:
 
 jobs:
   deploy:
-    name: Verify GitHub OIDC
+    name: Verify GitHub OIDC and AWS Access
     runs-on: ubuntu-latest
 
     steps:
       - name: Debug GitHub OIDC Claims
         shell: bash
         run: |
+          set -euo pipefail
+
           TOKEN=$(curl -sS \
             -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" \
@@ -41,3 +43,15 @@ jobs:
               ref,
               environment
             }'
+
+      - name: Configure AWS Credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::234270344010:role/GitHubActions-IbBackend-Deploy
+          aws-region: ap-south-1
+          role-session-name: GitHubActions-IBBackend
+
+      - name: Verify AWS Identity
+        shell: bash
+        run: |
+          aws sts get-caller-identity
