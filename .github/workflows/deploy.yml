@@ -21,6 +21,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      # --------------------------------------------------
+      # STEP 1: Debug GitHub OIDC Claims
+      # --------------------------------------------------
       - name: Debug GitHub OIDC Claims
         shell: bash
         run: |
@@ -44,6 +47,9 @@ jobs:
               environment
             }'
 
+      # --------------------------------------------------
+      # STEP 2: Configure AWS Credentials using OIDC
+      # --------------------------------------------------
       - name: Configure AWS Credentials using OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -51,12 +57,17 @@ jobs:
           aws-region: ap-south-1
           role-session-name: GitHubActions-IBBackend
 
+      # --------------------------------------------------
+      # STEP 3: Verify AWS Identity
+      # --------------------------------------------------
       - name: Verify AWS Identity
         shell: bash
         run: |
           aws sts get-caller-identity
 
-      
+      # --------------------------------------------------
+      # STEP 4: Test SSM Connection to IB Backend EC2
+      # --------------------------------------------------
       - name: Test SSM Connection to IB Backend EC2
         shell: bash
         run: |
@@ -65,27 +76,24 @@ jobs:
           INSTANCE_ID="i-08c112eb71c9320ef"
 
           cat > /tmp/ssm-commands.json <<'JSON'
-
-          
-            {
-              "commands": [
-                "whoami",
-                "hostname",
-                "test -d /var/www/ib-backend && echo 'IB Backend directory exists'",
-                "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && git status --short --branch'",
-                "sudo -iu deploy bash -lc 'pm2 list'",
-                "sudo -iu deploy bash -lc 'pm2 describe ib-backend'",
-
-                "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo DEPLOYMENT_FILES && ls -la'",
-                "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo CONFIG_FILES && ls requirements.txt pyproject.toml ecosystem.config.js ecosystem.config.cjs 2>/dev/null || true'",
-                "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo HEALTH_ROUTES && grep -RInE \"health|healthz|ready|readiness\" app --include=\"*.py\" | head -30 || true'",
-                "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo CURRENT_COMMIT && git log -1 --oneline'",
-                "sudo -iu deploy bash -lc 'echo LOCAL_HTTP_CHECK && curl -sS -o /dev/null -w \"HTTP %{http_code}\\n\" --max-time 5 http://127.0.0.1:8000/'"
-              ]
-            }
-
+          {
+            "commands": [
+              "whoami",
+              "hostname",
+              "test -d /var/www/ib-backend && echo 'IB Backend directory exists'",
+              "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && git status --short --branch'",
+              "sudo -iu deploy bash -lc 'pm2 list'",
+              "sudo -iu deploy bash -lc 'pm2 describe ib-backend'",
+              "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo DEPLOYMENT_FILES && ls -la'",
+              "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo CONFIG_FILES && ls requirements.txt pyproject.toml ecosystem.config.js ecosystem.config.cjs 2>/dev/null || true'",
+              "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo HEALTH_ROUTES && grep -RInE \"health|healthz|ready|readiness\" app --include=\"*.py\" | head -30 || true'",
+              "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo CURRENT_COMMIT && git log -1 --oneline'",
+              "sudo -iu deploy bash -lc 'echo LOCAL_HTTP_CHECK && curl -sS -o /dev/null -w \"HTTP %{http_code}\\n\" --max-time 5 http://127.0.0.1:8000/'"
+            ]
+          }
           JSON
 
+          # Send SSM command
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
@@ -96,6 +104,7 @@ jobs:
 
           echo "SSM Command ID: $COMMAND_ID"
 
+          # Monitor SSM execution status
           STATUS="Pending"
 
           for attempt in {1..30}; do
@@ -119,12 +128,14 @@ jobs:
             sleep 5
           done
 
+          # Display SSM execution output
           aws ssm get-command-invocation \
             --command-id "$COMMAND_ID" \
             --instance-id "$INSTANCE_ID" \
             --query '{Status:Status,Output:StandardOutputContent,Error:StandardErrorContent}' \
             --output json
 
+          # Fail workflow if SSM execution was unsuccessful
           if [ "$STATUS" != "Success" ]; then
             echo "SSM command execution failed or timed out"
             exit 1
