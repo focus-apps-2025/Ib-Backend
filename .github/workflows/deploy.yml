@@ -66,16 +66,23 @@ jobs:
 
           cat > /tmp/ssm-commands.json <<'JSON'
 
-          {
-            "commands": [
-              "whoami",
-              "hostname",
-              "test -d /var/www/ib-backend && echo 'IB Backend directory exists'",
-              "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && git status --short --branch'",
-              "sudo -iu deploy bash -lc 'pm2 list'",
-              "sudo -iu deploy bash -lc 'pm2 describe ib-backend'"
-            ]
-          }
+          
+            {
+              "commands": [
+                "whoami",
+                "hostname",
+                "test -d /var/www/ib-backend && echo 'IB Backend directory exists'",
+                "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && git status --short --branch'",
+                "sudo -iu deploy bash -lc 'pm2 list'",
+                "sudo -iu deploy bash -lc 'pm2 describe ib-backend'",
+
+                "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo DEPLOYMENT_FILES && ls -la'",
+                "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo CONFIG_FILES && ls requirements.txt pyproject.toml ecosystem.config.js ecosystem.config.cjs 2>/dev/null || true'",
+                "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo HEALTH_ROUTES && grep -RInE \"health|healthz|ready|readiness\" app --include=\"*.py\" | head -30 || true'",
+                "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && echo CURRENT_COMMIT && git log -1 --oneline'",
+                "sudo -iu deploy bash -lc 'echo LOCAL_HTTP_CHECK && curl -sS -o /dev/null -w \"HTTP %{http_code}\\n\" --max-time 5 http://127.0.0.1:8000/'"
+              ]
+            }
 
           JSON
 
