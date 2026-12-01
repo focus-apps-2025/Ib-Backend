@@ -84,7 +84,7 @@ jobs:
 
           APP_DIR="/var/www/ib-backend"
           APP_NAME="ib-backend"
-          HEALTH_URL="http://127.0.0.1:8000/"
+          HEALTH_URL="http://127.0.0.1:8000/health"
 
           echo "======================================"
           echo " IB BACKEND PRODUCTION DEPLOYMENT"
@@ -165,28 +165,36 @@ jobs:
           echo "=== STEP 7: APPLICATION HEALTH CHECK ==="
 
           HEALTH_SUCCESS=false
+          MAX_ATTEMPTS=18
 
-          for attempt in {1..12}; do
-              echo "Health check attempt: $attempt/12"
+          for attempt in $(seq 1 "$MAX_ATTEMPTS"); do
+              echo "Health check attempt: $attempt/$MAX_ATTEMPTS"
 
-              if curl -fsS \
+              HTTP_CODE=$(curl -sS \
                   --connect-timeout 3 \
                   --max-time 10 \
-                  "$HEALTH_URL"; then
+                  -o /tmp/ib-health-response.json \
+                  -w "%{http_code}" \
+                  "$HEALTH_URL" || true)
 
-                  echo
+              if [ "$HTTP_CODE" = "200" ]; then
                   echo "Health check successful."
+                  cat /tmp/ib-health-response.json
                   HEALTH_SUCCESS=true
                   break
               fi
 
-              echo "Application not ready. Waiting 5 seconds..."
+              echo "Application not ready. HTTP status: ${HTTP_CODE:-connection failed}"
+
               sleep 5
           done
 
           if [ "$HEALTH_SUCCESS" != "true" ]; then
               echo "ERROR: Application health check failed."
-              pm2 logs "$APP_NAME" --lines 50 --nostream || true
+
+              pm2 describe "$APP_NAME" || true
+              pm2 logs "$APP_NAME" --lines 100 --nostream || true
+
               exit 1
           fi
 
