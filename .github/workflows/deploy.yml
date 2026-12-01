@@ -208,7 +208,7 @@ jobs:
           # Encode script to avoid nested shell/JSON quoting problems
           DEPLOY_SCRIPT_B64=$(base64 -w 0 /tmp/ib-backend-deploy.sh)
 
-          SSM_COMMAND="set -euo pipefail; printf '%s' '${DEPLOY_SCRIPT_B64}' | base64 -d | sudo -iu deploy bash -s"
+          SSM_COMMAND="set -eu; printf '%s' '${DEPLOY_SCRIPT_B64}' | base64 -d | sudo -iu deploy bash -s"
 
           # Create SSM parameters JSON safely
           jq -n \
