@@ -2,46 +2,42 @@
 name: Deploy Ib-Backend
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
+
+concurrency:
+  group: ib-backend-production
+  cancel-in-progress: true
 
 permissions:
   id-token: write
   contents: read
 
 jobs:
-  debug-oidc:
+  deploy:
+    name: Verify GitHub OIDC
     runs-on: ubuntu-latest
 
     steps:
       - name: Debug GitHub OIDC Claims
         shell: bash
         run: |
-          echo "Checking OIDC variables"
-
-          echo "URL exists:"
-          echo "${ACTIONS_ID_TOKEN_REQUEST_URL:+YES}"
-
-          echo "TOKEN exists:"
-          echo "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:+YES}"
-
           TOKEN=$(curl -sS \
-            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" \
             | jq -r '.value')
 
-          echo "Decoding claims"
-
-          PAYLOAD=$(echo "$TOKEN" | cut -d '.' -f2 | tr '_-' '/+')
-
-          PAYLOAD="${PAYLOAD}$(printf '%s' '===' | cut -c1-$(( (4 - ${#PAYLOAD} % 4) % 4 )))"
-
-          echo "$PAYLOAD" | base64 -d | jq '{
-            iss,
-            aud,
-            sub,
-            repository,
-            repository_id,
-            repository_owner_id,
-            ref,
-            environment
-          }'
+          echo "$TOKEN" | cut -d '.' -f2 | tr '_-' '/+' | \
+            awk '{ print $0 substr("===", 1, (4 - length($0) % 4) % 4) }' | \
+            base64 -d | jq '{
+              iss,
+              aud,
+              sub,
+              repository,
+              repository_id,
+              repository_owner_id,
+              ref,
+              environment
+            }'
