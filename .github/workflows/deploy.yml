@@ -65,15 +65,18 @@ jobs:
           INSTANCE_ID="i-08c112eb71c9320ef"
 
           cat > /tmp/ssm-commands.json <<'JSON'
+
           {
             "commands": [
               "whoami",
               "hostname",
               "test -d /var/www/ib-backend && echo 'IB Backend directory exists'",
-              "sudo -iu ubuntu bash -lc 'cd /var/www/ib-backend && git status --short --branch'",
-              "sudo -iu ubuntu bash -lc 'pm2 list'"
+              "sudo -iu deploy bash -lc 'cd /var/www/ib-backend && git status --short --branch'",
+              "sudo -iu deploy bash -lc 'pm2 list'",
+              "sudo -iu deploy bash -lc 'pm2 describe ib-backend'"
             ]
           }
+
           JSON
 
           COMMAND_ID=$(aws ssm send-command \
