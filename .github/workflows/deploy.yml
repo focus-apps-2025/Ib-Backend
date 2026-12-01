@@ -1,9 +1,15 @@
+
 name: Deploy Ib-Backend
 
 on:
   push:
     branches:
       - main
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
 
 jobs:
   deploy:
@@ -13,6 +19,15 @@ jobs:
       - name: Debug GitHub OIDC Claims
         shell: bash
         run: |
+          set -euo pipefail
+
+          echo "Checking OIDC request variables..."
+
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "OIDC request variables are missing."
+            exit 1
+          fi
+
           TOKEN=$(curl -sS \
             -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" \
@@ -30,38 +45,3 @@ jobs:
               ref,
               environment
             }'
-      - name: Deploy to EC2
-        uses: appleboy/ssh-action@v1.2.2
-        with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ${{ secrets.EC2_USER }}
-          key: ${{ secrets.EC2_SSH_KEY }}
-          script: |
-            set -e
-
-            echo "================================"
-            echo "Starting deployment..."
-            echo "================================"
-
-            cd /var/www/ib-backend
-
-            echo "Pulling latest code..."
-            git pull origin main
-
-            echo "Installing dependencies..."
-            /var/www/ib-backend/venv/bin/pip install -r requirements.txt
-
-            echo "Restarting backend..."
-            pm2 restart ib-backend
-
-            echo "Waiting for backend..."
-            sleep 5
-
-            echo "Checking API health..."
-            curl --fail --silent --show-error \
-              http://127.0.0.1:8000/api/health
-
-            echo ""
-            echo "================================"
-            echo "Deployment successful!"
-            echo "================================"
