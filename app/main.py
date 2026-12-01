@@ -78,7 +78,7 @@ app.add_middleware(
 # Custom middleware (order matters - execute in reverse order of addition)
 app.add_middleware(LoggingMiddleware)      # Log all requests/responses
 app.add_middleware(RequestIDMiddleware)    # Add unique request ID
-app.add_middleware(RateLimitMiddleware, calls_per_minute=60)  # Rate limiting
+app.add_middleware(RateLimitMiddleware)  # Rate limiting
 
 # ── Register API Routers ─────────────────────────────────────────────────────
 from app.routes.auth import router as auth_router
